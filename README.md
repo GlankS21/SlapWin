@@ -2,17 +2,31 @@
 
 **English** | [Tiếng Việt](README.vi.md)
 
-Slap your laptop and it yelps back. A Windows take on the "SlapMac" idea.
+Slap your laptop and it yelps back. Inspired by the "SlapMac" idea, for **Windows and Linux**.
 
 ## Download
 
-Go to [Releases](../../releases), download `SlapWin.exe` and double-click it. No Python install needed.
+Get the latest build from [Releases](../../releases).
+
+### Windows
+
+Download `SlapWin.exe` and double-click it. No Python install needed.
 
 > The exe is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**. Some antivirus programs also flag PyInstaller-packed apps by mistake. If you'd rather not trust the exe, run it from source (see below).
 
+### Linux (x86_64)
+
+```bash
+sudo apt install libportaudio2          # Fedora: sudo dnf install portaudio · Arch: sudo pacman -S portaudio
+tar -xzf SlapWin-linux-x86_64.tar.gz
+./SlapWin
+```
+
+The build targets Ubuntu 22.04+ and other distros of a similar age (glibc 2.35+). If your mic isn't picked up, check that the right input device is selected in your sound settings (PulseAudio/PipeWire).
+
 ## How it works
 
-Most Windows laptops have no accelerometer like a MacBook does, so SlapWin listens through the **built-in microphone**:
+Most laptops have no accelerometer like a MacBook does, so SlapWin listens through the **built-in microphone**:
 
 1. It reads audio from the mic in 10 ms frames.
 2. A slap on the laptop body sends a vibration straight into the mic, which shows up as a very short, very strong pulse.
@@ -25,18 +39,19 @@ Most Windows laptops have no accelerometer like a MacBook does, so SlapWin liste
 
 ## Usage
 
-The interface is in Vietnamese. Here is what each control does:
+- **Language**: pick *English* or *Tiếng Việt* in the top-right corner. By default it follows your system language.
+- **Level meter**: the current mic level. The yellow line is the threshold.
+- **Threshold**: if slaps don't trigger, drag it left. If talking triggers it, drag it right.
+- **Max length**: cuts long clips (3 s by default) so the next slap is picked up sooner.
+- **Slap harder, yell louder**: scales the volume with how hard you hit.
 
-- **Level meter** (top bar): the current mic level. The yellow line is the threshold.
-- **Ngưỡng** (threshold): if slaps don't trigger, drag it left. If talking triggers it, drag it right.
-- **Âm lượng** (volume): output volume.
-- **Dài tối đa** (max length): cuts long clips (3 s by default) so the next slap is picked up sooner.
-- **Đánh mạnh thì kêu to hơn**: louder sound for harder slaps.
-- **Buttons**: *Tạm dừng* (pause), *Thư mục âm thanh* (open sounds folder), *Tải lại âm thanh* (reload sounds), *Thử tiếng* (test a sound).
+Your settings are saved in `settings.json` when you close the app.
 
-**Changing the sounds:** on first run the exe creates a `sounds/` folder next to itself with the bundled sounds. Add or remove files there, then click *Tải lại âm thanh*.
+**Changing the sounds:** on first run the app creates a `sounds/` folder next to itself with the bundled sounds. Add or remove files there, then click **Reload sounds**.
 Supported formats are `.mp3`, `.wav`, `.flac` and `.ogg`. Other formats (`.m4a`, `.aac`…) need [ffmpeg](https://ffmpeg.org/) on your PATH.
 The app trims silence and evens out loudness between files automatically.
+
+If the app's folder isn't writable, for example on Linux when it's installed in `/usr/bin`, `sounds/` and `settings.json` go to `~/.config/SlapWin/` instead (`%APPDATA%\SlapWin\` on Windows).
 
 ## Privacy
 
@@ -44,17 +59,21 @@ The app only reads the mic level **locally**. It doesn't record, save or send an
 
 ## Run from source
 
-```powershell
+Requires Python 3.10+ with Tkinter. On Linux you also need PortAudio and Tk: `sudo apt install libportaudio2 python3-tk`.
+
+```bash
 pip install -r requirements.txt
 python slap.py
 ```
 
-Build the exe:
+Build a single-file binary (on the OS you're building for):
 
-```powershell
+```bash
 pip install pyinstaller
-pyinstaller --onefile --windowed --name SlapWin --add-data "sounds;sounds" slap.py
+pyinstaller --onefile --windowed --name SlapWin --add-data "sounds:sounds" slap.py
 ```
+
+Releases are built automatically by GitHub Actions (`.github/workflows/build.yml`) when a `v*` tag is pushed.
 
 ## License
 

@@ -1,9 +1,13 @@
-"""SlapWin - đánh vào laptop, laptop kêu.
+"""SlapWin - slap your laptop, it yelps back. / Vỗ vào laptop, laptop kêu.
 
-Nguyên lý: nghe micro tích hợp. Cú vỗ lên vỏ máy truyền rung thẳng vào micro,
-tạo ra một xung âm thanh rất ngắn và mạnh, vượt xa mức ồn nền. Khi phát hiện
-xung đó -> phát ngẫu nhiên một file âm thanh trong thư mục sounds/.
+How it works: listen to the built-in microphone. A slap on the laptop body sends
+a vibration straight into the mic: a very short, very strong pulse well above the
+background noise. When that pulse is detected, play a random sound from sounds/.
+
+Runs on Windows and Linux (and macOS from source).
 """
+import json
+import locale
 import math
 import os
 import queue
@@ -13,48 +17,172 @@ import subprocess
 import sys
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 import miniaudio
 import numpy as np
-import sounddevice as sd
 
-if getattr(sys, "frozen", False):          # chạy từ file .exe (PyInstaller)
+sd = None  # sounddevice, imported in load_sounddevice() (Linux may lack PortAudio)
+
+if getattr(sys, "frozen", False):          # running from the PyInstaller build
     APP_DIR = Path(sys.executable).resolve().parent
     BUNDLE_DIR = Path(sys._MEIPASS)
 else:
     APP_DIR = BUNDLE_DIR = Path(__file__).resolve().parent
-SOUND_DIR = APP_DIR / "sounds"                 # âm thanh của người dùng
-DEFAULT_DIR = BUNDLE_DIR / "sounds"            # âm thanh đóng gói kèm exe
+
+
+def user_dir():
+    """Folder for sounds/ and settings.json: next to the app if writable,
+    otherwise the per-user config folder (e.g. app installed in /usr/bin)."""
+    if os.access(APP_DIR, os.W_OK):
+        return APP_DIR
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA", Path.home()))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    d = base / "SlapWin"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+DATA_DIR = user_dir()
+SOUND_DIR = DATA_DIR / "sounds"                # the user's sounds
+DEFAULT_DIR = BUNDLE_DIR / "sounds"            # sounds bundled with the build
+SETTINGS_FILE = DATA_DIR / "settings.json"
 SR = 44100
-BLOCK = 441  # 10 ms mỗi khung
+BLOCK = 441  # 10 ms per frame
+
+# ----------------------------------------------------------------- i18n
+LANGS = {"en": "English", "vi": "Tiếng Việt"}
+T = {
+    "en": {
+        "language": "Language",
+        "threshold": "Threshold (dBFS) — drag left = more sensitive",
+        "volume": "Volume",
+        "max_len": "Max length {sec:.1f}s",
+        "by_force": "Slap harder, yell louder",
+        "pause": "Pause",
+        "resume": "Resume",
+        "open_folder": "Sounds folder",
+        "reload": "Reload sounds",
+        "test": "Test sound",
+        "loaded": "Loaded {n} sounds — go on, slap it!",
+        "unreadable": "Couldn't read: {files}",
+        "no_sounds": "No sound files in the sounds/ folder",
+        "hit": "Slap! #{n}  force {db:.1f} dB  → {name}",
+        "paused": "Paused",
+        "listening": "Listening…",
+        "mic_error": "Can't open the microphone: {err}",
+        "no_portaudio_title": "PortAudio not found",
+        "no_portaudio": ("SlapWin needs the PortAudio library to use the microphone.\n\n"
+                         "Debian/Ubuntu:  sudo apt install libportaudio2\n"
+                         "Fedora:  sudo dnf install portaudio\n"
+                         "Arch:  sudo pacman -S portaudio\n\nDetails: {err}"),
+    },
+    "vi": {
+        "language": "Ngôn ngữ",
+        "threshold": "Ngưỡng (dBFS) — kéo trái = nhạy hơn",
+        "volume": "Âm lượng",
+        "max_len": "Dài tối đa {sec:.1f}s",
+        "by_force": "Đánh mạnh thì kêu to hơn",
+        "pause": "Tạm dừng",
+        "resume": "Tiếp tục",
+        "open_folder": "Thư mục âm thanh",
+        "reload": "Tải lại âm thanh",
+        "test": "Thử tiếng",
+        "loaded": "Đã nạp {n} âm thanh — vỗ vào máy thử đi!",
+        "unreadable": "Không đọc được: {files}",
+        "no_sounds": "Chưa có file âm thanh nào trong thư mục sounds/",
+        "hit": "Bốp! #{n}  lực {db:.1f} dB  → {name}",
+        "paused": "Đã tạm dừng",
+        "listening": "Đang nghe…",
+        "mic_error": "Không mở được micro: {err}",
+        "no_portaudio_title": "Thiếu PortAudio",
+        "no_portaudio": ("SlapWin cần thư viện PortAudio để dùng micro.\n\n"
+                         "Debian/Ubuntu:  sudo apt install libportaudio2\n"
+                         "Fedora:  sudo dnf install portaudio\n"
+                         "Arch:  sudo pacman -S portaudio\n\nChi tiết: {err}"),
+    },
+}
 
 
+def system_lang():
+    """'vi' if the OS is set to Vietnamese, else 'en'."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x2A:
+                return "vi"
+        for v in (os.environ.get("LANGUAGE"), os.environ.get("LC_ALL"),
+                  os.environ.get("LANG"), locale.getlocale()[0]):
+            if v and (v.lower().startswith("vi") or "vietnam" in v.lower()):
+                return "vi"
+    except Exception:
+        pass
+    return "en"
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_settings(data):
+    try:
+        SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e:
+        print(f"Can't save settings: {e}")
+
+
+def load_sounddevice():
+    """Returns None on success, or the error text (e.g. PortAudio missing on Linux)."""
+    global sd
+    try:
+        import sounddevice
+        sd = sounddevice
+        return None
+    except OSError as e:
+        return str(e)
+
+
+def open_folder(path):
+    if sys.platform == "win32":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+# ----------------------------------------------------------------- audio
 def to_db(x):
     return 20 * math.log10(max(x, 1e-9))
 
 
 AUDIO_EXT = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus", ".wma"}
-NATIVE_EXT = {".wav", ".mp3", ".flac", ".ogg"}  # miniaudio đọc trực tiếp, không cần cài gì
+NATIVE_EXT = {".wav", ".mp3", ".flac", ".ogg"}  # decoded by miniaudio, nothing to install
 FFMPEG = shutil.which("ffmpeg")
 
 
 def lp(path):
-    """Đường dẫn dài (>260 ký tự) trên Windows cần tiền tố \\\\?\\."""
+    """Windows paths longer than 260 chars need the \\\\?\\ prefix."""
     s = os.path.abspath(path)
     return "\\\\?\\" + s if os.name == "nt" and not s.startswith("\\\\?\\") else s
 
 
 def decode(path):
-    """Giải mã file âm thanh -> float32 mono ở SR."""
+    """Decode an audio file -> float32 mono at SR."""
     if path.suffix.lower() in NATIVE_EXT:
         with open(lp(path), "rb") as f:
             d = miniaudio.decode(f.read(), output_format=miniaudio.SampleFormat.FLOAT32,
                                  nchannels=1, sample_rate=SR)
         return np.frombuffer(d.samples, np.float32).copy()
     if not FFMPEG:
-        raise ValueError("cần ffmpeg để đọc định dạng này")
+        raise ValueError("ffmpeg is needed for this format")
     raw = subprocess.run(
         [FFMPEG, "-v", "error", "-i", lp(path), "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"],
         capture_output=True, check=True,
@@ -63,26 +191,26 @@ def decode(path):
 
 
 def prepare(a, max_sec):
-    """Cắt khoảng lặng đầu/cuối, chuẩn hoá âm lượng, giới hạn độ dài."""
+    """Trim leading/trailing silence, normalize loudness, cap the length."""
     win = SR // 100  # 10 ms
     n = len(a) // win
     if n == 0:
-        raise ValueError("file rỗng")
+        raise ValueError("empty file")
     env = np.sqrt((a[: n * win].reshape(n, win) ** 2).mean(axis=1))
     loud = np.where(env > env.max() * 10 ** (-35 / 20))[0]
-    start = max(loud[0] - 3, 0) * win                  # giữ lại 30 ms trước tiếng
-    end = min(loud[-1] + 6, n) * win                   # và 60 ms sau tiếng
+    start = max(loud[0] - 3, 0) * win                  # keep 30 ms before the sound
+    end = min(loud[-1] + 6, n) * win                   # and 60 ms after
     a = a[start:end]
 
     act = env[loud[0]: loud[-1] + 1]
     rms = np.sqrt(np.mean(act[act > env.max() * 0.1] ** 2))
-    a = a * (10 ** (-18 / 20) / max(rms, 1e-6))        # RMS mục tiêu -18 dBFS
+    a = a * (10 ** (-18 / 20) / max(rms, 1e-6))        # target RMS -18 dBFS
     peak = np.abs(a).max()
-    if peak > 0.97:                                    # không để vỡ tiếng
+    if peak > 0.97:                                    # never clip
         a = a * (0.97 / peak)
 
     limit = int(max_sec * SR)
-    if len(a) > limit:                                 # quá dài -> cắt + fade-out
+    if len(a) > limit:                                 # too long -> cut + fade out
         fade = int(0.25 * SR)
         a = a[:limit].copy()
         a[-fade:] *= np.linspace(1, 0, fade)
@@ -90,15 +218,15 @@ def prepare(a, max_sec):
 
 
 class Detector:
-    """Chạy trong luồng audio: phát hiện xung đột ngột."""
+    """Runs in the audio thread: detects sudden pulses."""
 
     def __init__(self):
-        self.threshold_db = -14.0   # đỉnh tối thiểu (dBFS) để tính là cú đánh
-        self.ratio = 6.0            # phải lớn hơn ồn nền bao nhiêu lần (RMS)
-        self.cooldown = 0.6         # giây giữa 2 cú đánh
-        self.bg = 0.003             # RMS ồn nền (cập nhật chậm)
+        self.threshold_db = -14.0   # minimum peak (dBFS) to count as a slap
+        self.ratio = 6.0            # how many times louder than background (RMS)
+        self.cooldown = 0.6         # seconds between two slaps
+        self.bg = 0.003             # background RMS (slowly updated)
         self.prev_rms = 0.003
-        self.mute_until = 0.0       # tắt nghe khi đang phát âm thanh (chống tự kích)
+        self.mute_until = 0.0       # ignore the mic while our own sound plays
         self.last_hit = 0.0
         self.level_db = -90.0
         self.events = queue.Queue()
@@ -119,7 +247,7 @@ class Detector:
                 self.last_hit = now
                 self.events.put(pdb)
             elif rms < 4 * self.bg or rms < 0.002:
-                # chỉ học ồn nền từ những khung "yên tĩnh"
+                # learn the background only from quiet frames
                 self.bg = max(0.0005, 0.995 * self.bg + 0.005 * rms)
         self.prev_rms = max(rms, 1e-6)
 
@@ -135,67 +263,121 @@ class Detector:
             self.stream = None
 
 
+# ----------------------------------------------------------------- UI
 class App:
-    def __init__(self, root):
+    def __init__(self, root, settings):
         self.root = root
+        self.settings = settings
+        self.lang = settings.get("lang") if settings.get("lang") in T else system_lang()
         self.det = Detector()
-        self.sounds = []
+        self.det.threshold_db = float(settings.get("threshold_db", -14.0))
+        self.sounds, self.raw = [], []
         self.last_sound = None
         self.count = 0
+        self.running = False
+        self.status_msg = (("listening", {}),)  # (key, args) parts, re-rendered on language change
 
         root.title("SlapWin")
         root.resizable(False, False)
         pad = {"padx": 10, "pady": 4}
+        bold = tkfont.nametofont("TkDefaultFont").copy()
+        bold.configure(size=11, weight="bold")
+
+        top = ttk.Frame(root)
+        top.grid(row=0, column=0, columnspan=2, sticky="e", padx=10, pady=(8, 0))
+        self.lang_lbl = ttk.Label(top)
+        self.lang_lbl.pack(side="left", padx=(0, 6))
+        self.lang_box = ttk.Combobox(top, state="readonly", width=12, values=list(LANGS.values()))
+        self.lang_box.set(LANGS[self.lang])
+        self.lang_box.bind("<<ComboboxSelected>>", self.change_lang)
+        self.lang_box.pack(side="left")
 
         self.meter = tk.Canvas(root, width=360, height=26, bg="#1e1e1e", highlightthickness=0)
-        self.meter.grid(row=0, column=0, columnspan=2, **pad)
+        self.meter.grid(row=1, column=0, columnspan=2, **pad)
 
-        ttk.Label(root, text="Ngưỡng (dBFS) — kéo trái = nhạy hơn").grid(row=1, column=0, columnspan=2, sticky="w", padx=10)
+        self.thr_lbl = ttk.Label(root)
+        self.thr_lbl.grid(row=2, column=0, columnspan=2, sticky="w", padx=10)
         self.thr = tk.DoubleVar(value=self.det.threshold_db)
         ttk.Scale(root, from_=-40, to=-1, variable=self.thr, length=360,
-                  command=lambda v: setattr(self.det, "threshold_db", float(v))).grid(row=2, column=0, columnspan=2, **pad)
+                  command=lambda v: setattr(self.det, "threshold_db", float(v))
+                  ).grid(row=3, column=0, columnspan=2, **pad)
 
-        ttk.Label(root, text="Âm lượng").grid(row=3, column=0, sticky="w", padx=10)
-        self.vol = tk.DoubleVar(value=0.9)
-        ttk.Scale(root, from_=0.05, to=1.0, variable=self.vol, length=250).grid(row=3, column=1, **pad)
+        self.vol_lbl = ttk.Label(root)
+        self.vol_lbl.grid(row=4, column=0, sticky="w", padx=10)
+        self.vol = tk.DoubleVar(value=float(settings.get("volume", 0.9)))
+        ttk.Scale(root, from_=0.05, to=1.0, variable=self.vol, length=250).grid(row=4, column=1, **pad)
 
-        self.max_sec = tk.DoubleVar(value=3.0)
-        self.max_lbl = ttk.Label(root, text="")
-        self.max_lbl.grid(row=4, column=0, sticky="w", padx=10)
+        self.max_sec = tk.DoubleVar(value=float(settings.get("max_sec", 3.0)))
+        self.max_lbl = ttk.Label(root, width=18)
+        self.max_lbl.grid(row=5, column=0, sticky="w", padx=10)
         ttk.Scale(root, from_=1, to=10, variable=self.max_sec, length=250,
-                  command=lambda v: self.max_lbl.config(text=f"Dài tối đa {float(v):.1f}s")
-                  ).grid(row=4, column=1, **pad)
-        self.max_lbl.config(text=f"Dài tối đa {self.max_sec.get():.1f}s")
-        root.bind("<ButtonRelease-1>", lambda e: self.reprepare())  # áp dụng khi thả thanh trượt
+                  command=lambda v: self.update_max_label()).grid(row=5, column=1, **pad)
+        root.bind("<ButtonRelease-1>", lambda e: self.reprepare())  # apply on slider release
 
-        self.by_force = tk.BooleanVar(value=True)
-        ttk.Checkbutton(root, text="Đánh mạnh thì kêu to hơn", variable=self.by_force).grid(row=5, column=0, columnspan=2, sticky="w", padx=10)
+        self.by_force = tk.BooleanVar(value=bool(settings.get("by_force", True)))
+        self.force_chk = ttk.Checkbutton(root, variable=self.by_force)
+        self.force_chk.grid(row=6, column=0, columnspan=2, sticky="w", padx=10)
 
-        self.status = ttk.Label(root, text="", font=("Segoe UI", 11, "bold"), wraplength=380)
-        self.status.grid(row=6, column=0, columnspan=2, **pad)
+        self.status = ttk.Label(root, text="", font=bold, wraplength=380)
+        self.status.grid(row=7, column=0, columnspan=2, **pad)
 
         btns = ttk.Frame(root)
-        btns.grid(row=7, column=0, columnspan=2, pady=(2, 10))
-        self.run_btn = ttk.Button(btns, text="Tạm dừng", command=self.toggle)
-        self.run_btn.pack(side="left", padx=4)
-        ttk.Button(btns, text="Thư mục âm thanh", command=lambda: os.startfile(SOUND_DIR)).pack(side="left", padx=4)
-        ttk.Button(btns, text="Tải lại âm thanh", command=self.load_sounds).pack(side="left", padx=4)
-        ttk.Button(btns, text="Thử tiếng", command=lambda: self.play(-6.0)).pack(side="left", padx=4)
+        btns.grid(row=8, column=0, columnspan=2, pady=(2, 10))
+        self.run_btn = ttk.Button(btns, command=self.toggle)
+        self.folder_btn = ttk.Button(btns, command=lambda: open_folder(SOUND_DIR))
+        self.reload_btn = ttk.Button(btns, command=self.load_sounds)
+        self.test_btn = ttk.Button(btns, command=lambda: self.play(-6.0))
+        for b in (self.run_btn, self.folder_btn, self.reload_btn, self.test_btn):
+            b.pack(side="left", padx=4)
 
+        self.apply_texts()
         self.load_sounds()
-        self.det.start()
-        self.running = True
+        self.start_listening()
         root.protocol("WM_DELETE_WINDOW", self.quit)
         self.tick()
 
+    # --- language
+    def t(self, key, **kw):
+        return T[self.lang][key].format(**kw)
+
+    def apply_texts(self):
+        self.lang_lbl.config(text=self.t("language"))
+        self.thr_lbl.config(text=self.t("threshold"))
+        self.vol_lbl.config(text=self.t("volume"))
+        self.force_chk.config(text=self.t("by_force"))
+        self.run_btn.config(text=self.t("pause" if self.running else "resume"))
+        self.folder_btn.config(text=self.t("open_folder"))
+        self.reload_btn.config(text=self.t("reload"))
+        self.test_btn.config(text=self.t("test"))
+        self.update_max_label()
+        self.render_status()
+
+    def change_lang(self, _event=None):
+        name = self.lang_box.get()
+        self.lang = next(k for k, v in LANGS.items() if v == name)
+        self.apply_texts()
+        self.save()
+
+    def update_max_label(self):
+        self.max_lbl.config(text=self.t("max_len", sec=self.max_sec.get()))
+
+    def set_status(self, *parts):
+        """parts: (key, args) tuples, shown one per line."""
+        self.status_msg = parts
+        self.render_status()
+
+    def render_status(self):
+        self.status.config(text="\n".join(self.t(k, **kw) for k, kw in self.status_msg))
+
+    # --- sounds
     def load_sounds(self):
         SOUND_DIR.mkdir(exist_ok=True)
         has_audio = any(p.suffix.lower() in AUDIO_EXT for p in SOUND_DIR.iterdir())
         if not has_audio and DEFAULT_DIR.is_dir() and DEFAULT_DIR != SOUND_DIR:
-            for p in DEFAULT_DIR.iterdir():            # lần đầu chạy exe: chép âm thanh kèm theo ra
+            for p in DEFAULT_DIR.iterdir():            # first run: copy bundled sounds out
                 if p.suffix.lower() in AUDIO_EXT:
                     shutil.copyfile(lp(p), lp(SOUND_DIR / p.name))
-        self.raw = []      # (tên, âm thanh đã giải mã) — giải mã 1 lần
+        self.raw = []      # (name, decoded audio) — decoded once
         errors = []
         for p in sorted(SOUND_DIR.iterdir()):
             if p.suffix.lower() not in AUDIO_EXT:
@@ -204,17 +386,16 @@ class App:
                 self.raw.append((p.stem, decode(p)))
             except Exception as e:
                 errors.append(p.name)
-                print(f"Bỏ qua {p.name}: {e}")
+                print(f"Skipping {p.name}: {e}")
         self._prepared_sec = None
         self.reprepare()
-        msg = f"Đã nạp {len(self.sounds)} âm thanh — vỗ vào máy thử đi!"
+        parts = [("loaded", {"n": len(self.sounds)})]
         if errors:
-            msg += f"\nKhông đọc được: {', '.join(errors)}"
-
-        self.set_status(msg)
+            parts.append(("unreadable", {"files": ", ".join(errors)}))
+        self.set_status(*parts)
 
     def reprepare(self):
-        """Cắt/chuẩn hoá lại theo độ dài tối đa hiện tại."""
+        """Re-trim/normalize for the current max length."""
         sec = round(self.max_sec.get(), 1)
         if getattr(self, "_prepared_sec", None) == sec:
             return
@@ -224,36 +405,33 @@ class App:
             try:
                 self.sounds.append((name, prepare(a, sec)))
             except Exception as e:
-                print(f"Bỏ qua {name}: {e}")
-
-    def set_status(self, text):
-        self.status.config(text=text)
+                print(f"Skipping {name}: {e}")
 
     def play(self, pdb):
         if not self.sounds:
-            self.set_status("Chưa có file .wav nào trong sounds/")
-            return
+            self.set_status(("no_sounds", {}))
+            return None
         choices = [s for s in self.sounds if s[0] != self.last_sound] or self.sounds
         name, data = random.choice(choices)
         self.last_sound = name
         vol = self.vol.get()
         if self.by_force.get():
-            excess = pdb - self.det.threshold_db        # mạnh hơn ngưỡng bao nhiêu dB
+            excess = pdb - self.det.threshold_db        # how many dB above the threshold
             vol *= 0.35 + 0.65 * min(max(excess, 0) / 12, 1)
         dur = len(data) / SR
-        # tắt nghe trong lúc loa phát để loa không tự kích hoạt lại
+        # stop listening while the speaker plays, so it can't trigger itself
         self.det.mute_until = time.monotonic() + dur + 0.35
         sd.play(np.clip(data * vol, -1, 1), SR)
         return name, vol
 
+    # --- loop
     def tick(self):
         while not self.det.events.empty():
             pdb = self.det.events.get()
             res = self.play(pdb)
             if res:
                 self.count += 1
-                self.set_status(f"Bốp! #{self.count}  lực {pdb:.1f} dB  → {res[0][:40]}")
-        # vẽ thanh mức
+                self.set_status(("hit", {"n": self.count, "db": pdb, "name": res[0][:40]}))
         c, w = self.meter, 360
         c.delete("all")
         lvl = self.det.level_db if self.running else -90
@@ -266,23 +444,71 @@ class App:
         c.create_text(6, 13, anchor="w", fill="white", text=f"{lvl:5.1f} dB")
         self.root.after(30, self.tick)
 
+    def start_listening(self):
+        try:
+            self.det.start()
+            self.running = True
+        except Exception as e:
+            self.running = False
+            self.set_status(("mic_error", {"err": e}))
+        self.run_btn.config(text=self.t("pause" if self.running else "resume"))
+
     def toggle(self):
         if self.running:
             self.det.stop()
-            self.run_btn.config(text="Tiếp tục")
-            self.set_status("Đã tạm dừng")
+            self.running = False
+            self.run_btn.config(text=self.t("resume"))
+            self.set_status(("paused", {}))
         else:
-            self.det.start()
-            self.run_btn.config(text="Tạm dừng")
-            self.set_status("Đang nghe…")
-        self.running = not self.running
+            self.start_listening()
+            if self.running:
+                self.set_status(("listening", {}))
+
+    def save(self):
+        save_settings({
+            "lang": self.lang,
+            "threshold_db": round(self.det.threshold_db, 1),
+            "volume": round(self.vol.get(), 2),
+            "max_sec": round(self.max_sec.get(), 1),
+            "by_force": self.by_force.get(),
+        })
 
     def quit(self):
+        self.save()
         self.det.stop()
         self.root.destroy()
 
 
-if __name__ == "__main__":
+def selftest():
+    """Decode + prepare every bundled sound without touching audio devices (used by CI)."""
+    files = [p for p in sorted(DEFAULT_DIR.iterdir()) if p.suffix.lower() in AUDIO_EXT]
+    ok = 0
+    for p in files:
+        try:
+            b = prepare(decode(p), 3.0)
+            print(f"ok   {len(b) / SR:4.1f}s  {p.name}")
+            ok += 1
+        except Exception as e:
+            print(f"FAIL {p.name}: {e}")
+    print(f"{ok}/{len(files)} sounds OK")
+    return 0 if files and ok == len(files) else 1
+
+
+def main():
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
+    settings = load_settings()
     root = tk.Tk()
-    App(root)
+    err = load_sounddevice()
+    if err:
+        lang = settings.get("lang") if settings.get("lang") in T else system_lang()
+        root.withdraw()
+        messagebox.showerror(T[lang]["no_portaudio_title"], T[lang]["no_portaudio"].format(err=err))
+        root.destroy()
+        sys.exit(1)
+    App(root, settings)
     root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

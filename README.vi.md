@@ -2,17 +2,31 @@
 
 [English](README.md) | **Tiếng Việt**
 
-Vỗ vào laptop → laptop kêu. Bản Windows, lấy cảm hứng từ ý tưởng "SlapMac".
+Vỗ vào laptop → laptop kêu. Lấy cảm hứng từ ý tưởng "SlapMac", chạy trên **Windows và Linux**.
 
 ## Tải về
 
-Vào [Releases](../../releases), tải `SlapWin.exe`, bấm đúp để chạy. Không cần cài Python.
+Tải bản mới nhất ở [Releases](../../releases).
+
+### Windows
+
+Tải `SlapWin.exe`, bấm đúp để chạy. Không cần cài Python.
 
 > Exe chưa được ký số nên Windows SmartScreen có thể báo *"Windows protected your PC"* → bấm **More info → Run anyway**. Một số antivirus cũng hay báo nhầm file đóng gói bằng PyInstaller. Nếu không yên tâm, hãy chạy từ mã nguồn (bên dưới).
 
+### Linux (x86_64)
+
+```bash
+sudo apt install libportaudio2          # Fedora: sudo dnf install portaudio · Arch: sudo pacman -S portaudio
+tar -xzf SlapWin-linux-x86_64.tar.gz
+./SlapWin
+```
+
+Bản build dành cho Ubuntu 22.04 trở lên và các distro cùng thời (glibc 2.35+). Nếu app không nhận micro, kiểm tra thiết bị thu âm đang chọn trong phần cài đặt âm thanh (PulseAudio/PipeWire).
+
 ## Cách hoạt động
 
-Phần lớn laptop Windows không có cảm biến gia tốc như MacBook, nên SlapWin dùng **micro tích hợp**:
+Phần lớn laptop không có cảm biến gia tốc như MacBook, nên SlapWin dùng **micro tích hợp**:
 
 1. Đọc âm thanh từ micro theo từng khung 10 ms.
 2. Một cú vỗ lên vỏ máy truyền rung thẳng vào micro → xung rất ngắn, rất mạnh.
@@ -25,13 +39,19 @@ Phần lớn laptop Windows không có cảm biến gia tốc như MacBook, nên
 
 ## Dùng
 
+- **Ngôn ngữ**: chọn *English* hoặc *Tiếng Việt* ở góc trên bên phải. Mặc định theo ngôn ngữ của hệ điều hành.
 - **Thanh mức**: âm lượng micro hiện tại, vạch vàng là ngưỡng.
-  Đánh không kêu → kéo **Ngưỡng** sang trái. Nói chuyện cũng kêu → kéo sang phải.
+- **Ngưỡng**: đánh không kêu → kéo sang trái. Nói chuyện cũng kêu → kéo sang phải.
 - **Dài tối đa**: cắt tiếng dài (mặc định 3 s) để nhanh nghe được cú tiếp theo.
-- **Đổi tiếng kêu**: lần đầu chạy, exe tạo thư mục `sounds/` cạnh nó với các tiếng có sẵn.
-  Thêm/xoá file trong đó rồi bấm *Tải lại âm thanh*.
-  Đọc được `.mp3`, `.wav`, `.flac`, `.ogg`; các định dạng khác (`.m4a`, `.aac`…) cần [ffmpeg](https://ffmpeg.org/) trong PATH.
-  App tự cắt khoảng lặng và cân âm lượng giữa các file.
+- **Đánh mạnh thì kêu to hơn**: âm lượng theo lực đánh.
+
+Cài đặt được lưu vào `settings.json` khi đóng app.
+
+**Đổi tiếng kêu**: lần đầu chạy, app tạo thư mục `sounds/` cạnh nó với các tiếng có sẵn. Thêm/xoá file trong đó rồi bấm **Tải lại âm thanh**.
+Đọc được `.mp3`, `.wav`, `.flac`, `.ogg`; các định dạng khác (`.m4a`, `.aac`…) cần [ffmpeg](https://ffmpeg.org/) trong PATH.
+App tự cắt khoảng lặng và cân âm lượng giữa các file.
+
+Nếu không ghi được vào thư mục của app (ví dụ trên Linux khi cài vào `/usr/bin`), `sounds/` và `settings.json` sẽ nằm ở `~/.config/SlapWin/` (Windows: `%APPDATA%\SlapWin\`).
 
 ## Quyền riêng tư
 
@@ -39,17 +59,21 @@ App chỉ đọc mức âm lượng micro **ngay trên máy**, không ghi âm, k
 
 ## Chạy từ mã nguồn
 
-```powershell
+Cần Python 3.10+ có Tkinter. Trên Linux cần thêm PortAudio và Tk: `sudo apt install libportaudio2 python3-tk`.
+
+```bash
 pip install -r requirements.txt
 python slap.py
 ```
 
-Build exe:
+Build thành một file chạy (trên đúng hệ điều hành muốn build):
 
-```powershell
+```bash
 pip install pyinstaller
-pyinstaller --onefile --windowed --name SlapWin --add-data "sounds;sounds" slap.py
+pyinstaller --onefile --windowed --name SlapWin --add-data "sounds:sounds" slap.py
 ```
+
+Bản phát hành được GitHub Actions (`.github/workflows/build.yml`) tự build khi đẩy tag `v*`.
 
 ## Giấy phép
 
