@@ -1,56 +1,61 @@
 # SlapWin
 
-Vỗ vào laptop → laptop kêu. Bản Windows, lấy cảm hứng từ ý tưởng "SlapMac".
+**English** | [Tiếng Việt](README.vi.md)
 
-*Slap your Windows laptop and it yelps back. Detects slaps through the built-in microphone, no accelerometer needed.*
+Slap your laptop and it yelps back. A Windows take on the "SlapMac" idea.
 
-## Tải về
+## Download
 
-Vào [Releases](../../releases), tải `SlapWin.exe`, bấm đúp để chạy. Không cần cài Python.
+Go to [Releases](../../releases), download `SlapWin.exe` and double-click it. No Python install needed.
 
-> Exe chưa được ký số nên Windows SmartScreen có thể báo *"Windows protected your PC"* → bấm **More info → Run anyway**. Một số antivirus cũng hay báo nhầm file đóng gói bằng PyInstaller. Nếu không yên tâm, hãy chạy từ mã nguồn (bên dưới).
+> The exe is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway**. Some antivirus programs also flag PyInstaller-packed apps by mistake. If you'd rather not trust the exe, run it from source (see below).
 
-## Cách hoạt động
+## How it works
 
-Phần lớn laptop Windows không có cảm biến gia tốc như MacBook, nên SlapWin dùng **micro tích hợp**:
+Most Windows laptops have no accelerometer like a MacBook does, so SlapWin listens through the **built-in microphone**:
 
-1. Đọc âm thanh từ micro theo từng khung 10 ms.
-2. Một cú vỗ lên vỏ máy truyền rung thẳng vào micro → xung rất ngắn, rất mạnh.
-3. Tính là "bị đánh" khi cùng lúc:
-   - đỉnh âm vượt **ngưỡng** (chỉnh được),
-   - to hơn ồn nền ≥ 6 lần,
-   - tăng đột ngột so với khung trước (tiếng nói to dần không kích hoạt).
-4. Phát ngẫu nhiên một tiếng trong thư mục `sounds/`; đánh càng mạnh kêu càng to.
-5. Tạm ngừng nghe trong lúc đang phát để loa không tự kích hoạt lại.
+1. It reads audio from the mic in 10 ms frames.
+2. A slap on the laptop body sends a vibration straight into the mic, which shows up as a very short, very strong pulse.
+3. A frame counts as a slap when all of these are true:
+   - the peak is above the **threshold** (adjustable),
+   - it is at least 6× louder than the background noise,
+   - it jumps suddenly compared to the previous frame (speech that gets louder gradually won't trigger it).
+4. It plays a random sound from the `sounds/` folder. The harder the slap, the louder the sound.
+5. It stops listening while a sound is playing, so the speakers can't trigger it again.
 
-## Dùng
+## Usage
 
-- **Thanh mức**: âm lượng micro hiện tại, vạch vàng là ngưỡng.
-  Đánh không kêu → kéo **Ngưỡng** sang trái. Nói chuyện cũng kêu → kéo sang phải.
-- **Dài tối đa**: cắt tiếng dài (mặc định 3 s) để nhanh nghe được cú tiếp theo.
-- **Đổi tiếng kêu**: lần đầu chạy, exe tạo thư mục `sounds/` cạnh nó với các tiếng có sẵn.
-  Thêm/xoá file trong đó rồi bấm *Tải lại âm thanh*.
-  Đọc được `.mp3`, `.wav`, `.flac`, `.ogg`; các định dạng khác (`.m4a`, `.aac`…) cần [ffmpeg](https://ffmpeg.org/) trong PATH.
-  App tự cắt khoảng lặng và cân âm lượng giữa các file.
+The interface is in Vietnamese. Here is what each control does:
 
-## Quyền riêng tư
+- **Level meter** (top bar): the current mic level. The yellow line is the threshold.
+- **Ngưỡng** (threshold): if slaps don't trigger, drag it left. If talking triggers it, drag it right.
+- **Âm lượng** (volume): output volume.
+- **Dài tối đa** (max length): cuts long clips (3 s by default) so the next slap is picked up sooner.
+- **Đánh mạnh thì kêu to hơn**: louder sound for harder slaps.
+- **Buttons**: *Tạm dừng* (pause), *Thư mục âm thanh* (open sounds folder), *Tải lại âm thanh* (reload sounds), *Thử tiếng* (test a sound).
 
-App chỉ đọc mức âm lượng micro **ngay trên máy**, không ghi âm, không lưu, không gửi đi đâu.
+**Changing the sounds:** on first run the exe creates a `sounds/` folder next to itself with the bundled sounds. Add or remove files there, then click *Tải lại âm thanh*.
+Supported formats are `.mp3`, `.wav`, `.flac` and `.ogg`. Other formats (`.m4a`, `.aac`…) need [ffmpeg](https://ffmpeg.org/) on your PATH.
+The app trims silence and evens out loudness between files automatically.
 
-## Chạy từ mã nguồn
+## Privacy
+
+The app only reads the mic level **locally**. It doesn't record, save or send any audio.
+
+## Run from source
 
 ```powershell
 pip install -r requirements.txt
 python slap.py
 ```
 
-Build exe:
+Build the exe:
 
 ```powershell
 pip install pyinstaller
 pyinstaller --onefile --windowed --name SlapWin --add-data "sounds;sounds" slap.py
 ```
 
-## Giấy phép
+## License
 
-Mã nguồn: [MIT](LICENSE). Các hiệu ứng âm thanh trong `sounds/` là meme sưu tầm, không thuộc giấy phép MIT; bản quyền thuộc về chủ sở hữu tương ứng.
+Code: [MIT](LICENSE). The sound effects in `sounds/` are collected memes and are not covered by the MIT license. Their copyright belongs to their respective owners.
