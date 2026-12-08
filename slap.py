@@ -33,24 +33,15 @@ else:
     APP_DIR = BUNDLE_DIR = Path(__file__).resolve().parent
 
 
-def user_dir():
-    """Folder for sounds/ and settings.json: next to the app if writable,
-    otherwise the per-user config folder (e.g. app installed in /usr/bin)."""
-    if os.access(APP_DIR, os.W_OK):
-        return APP_DIR
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA", Path.home()))
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    d = base / "SlapWin"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-DATA_DIR = user_dir()
-SOUND_DIR = DATA_DIR / "sounds"                # the user's sounds
+# The app never creates files next to itself on its own:
+#  - sounds are played straight from the bundle; a sounds/ folder next to the
+#    app is used only if it exists (the user made it, or clicked "Sounds folder")
+#  - settings go to the registry on Windows, ~/.config/SlapWin on Linux/macOS
+SOUND_DIR = APP_DIR / "sounds"                 # optional custom sounds
 DEFAULT_DIR = BUNDLE_DIR / "sounds"            # sounds bundled with the build
-SETTINGS_FILE = DATA_DIR / "settings.json"
+ICON_PNG = BUNDLE_DIR / "assets" / "icon.png"
+REG_KEY = r"Software\SlapWin"
+SETTINGS_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "SlapWin" / "settings.json"
 SR = 44100
 BLOCK = 441  # 10 ms per frame
 
@@ -68,7 +59,10 @@ T = {
         "open_folder": "Sounds folder",
         "reload": "Reload sounds",
         "test": "Test sound",
-        "loaded": "Loaded {n} sounds — go on, slap it!",
+        "loaded": "Loaded {n} sounds ({src}) — go on, slap it!",
+        "src_builtin": "built-in",
+        "src_folder": "sounds/ folder",
+        "folder_made": "Created sounds/ next to the app with the built-in sounds. Edit it, then Reload.",
         "unreadable": "Couldn't read: {files}",
         "no_sounds": "No sound files in the sounds/ folder",
         "hit": "Slap! #{n}  force {db:.1f} dB  → {name}",
@@ -92,7 +86,10 @@ T = {
         "open_folder": "Thư mục âm thanh",
         "reload": "Tải lại âm thanh",
         "test": "Thử tiếng",
-        "loaded": "Đã nạp {n} âm thanh — vỗ vào máy thử đi!",
+        "loaded": "Đã nạp {n} âm thanh ({src}) — vỗ vào máy thử đi!",
+        "src_builtin": "có sẵn",
+        "src_folder": "thư mục sounds/",
+        "folder_made": "Đã tạo thư mục sounds/ cạnh app với các tiếng có sẵn. Sửa xong bấm Tải lại.",
         "unreadable": "Không đọc được: {files}",
         "no_sounds": "Chưa có file âm thanh nào trong thư mục sounds/",
         "hit": "Bốp! #{n}  lực {db:.1f} dB  → {name}",
@@ -125,15 +122,27 @@ def system_lang():
 
 
 def load_settings():
+    """Windows: registry HKCU\\Software\\SlapWin. Others: ~/.config/SlapWin/settings.json."""
     try:
+        if os.name == "nt":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_KEY) as k:
+                return json.loads(winreg.QueryValueEx(k, "settings")[0])
         return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
     except Exception:
         return {}
 
 
 def save_settings(data):
+    text = json.dumps(data, ensure_ascii=False)
     try:
-        SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        if os.name == "nt":
+            import winreg
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, REG_KEY) as k:
+                winreg.SetValueEx(k, "settings", 0, winreg.REG_SZ, text)
+        else:
+            SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            SETTINGS_FILE.write_text(text, encoding="utf-8")
     except Exception as e:
         print(f"Can't save settings: {e}")
 
@@ -279,6 +288,9 @@ class App:
 
         root.title("SlapWin")
         root.resizable(False, False)
+        if ICON_PNG.is_file():
+            self._icon = tk.PhotoImage(file=str(ICON_PNG))
+            root.iconphoto(True, self._icon)
         pad = {"padx": 10, "pady": 4}
         bold = tkfont.nametofont("TkDefaultFont").copy()
         bold.configure(size=11, weight="bold")
@@ -324,7 +336,7 @@ class App:
         btns = ttk.Frame(root)
         btns.grid(row=8, column=0, columnspan=2, pady=(2, 10))
         self.run_btn = ttk.Button(btns, command=self.toggle)
-        self.folder_btn = ttk.Button(btns, command=lambda: open_folder(SOUND_DIR))
+        self.folder_btn = ttk.Button(btns, command=self.open_sounds_folder)
         self.reload_btn = ttk.Button(btns, command=self.load_sounds)
         self.test_btn = ttk.Button(btns, command=lambda: self.play(-6.0))
         for b in (self.run_btn, self.folder_btn, self.reload_btn, self.test_btn):
@@ -371,15 +383,14 @@ class App:
 
     # --- sounds
     def load_sounds(self):
-        SOUND_DIR.mkdir(exist_ok=True)
-        has_audio = any(p.suffix.lower() in AUDIO_EXT for p in SOUND_DIR.iterdir())
-        if not has_audio and DEFAULT_DIR.is_dir() and DEFAULT_DIR != SOUND_DIR:
-            for p in DEFAULT_DIR.iterdir():            # first run: copy bundled sounds out
-                if p.suffix.lower() in AUDIO_EXT:
-                    shutil.copyfile(lp(p), lp(SOUND_DIR / p.name))
+        # a sounds/ folder next to the app wins if it has audio; otherwise use the bundle
+        src_dir, src = DEFAULT_DIR, "src_builtin"
+        if SOUND_DIR != DEFAULT_DIR and SOUND_DIR.is_dir() and any(
+                p.suffix.lower() in AUDIO_EXT for p in SOUND_DIR.iterdir()):
+            src_dir, src = SOUND_DIR, "src_folder"
         self.raw = []      # (name, decoded audio) — decoded once
         errors = []
-        for p in sorted(SOUND_DIR.iterdir()):
+        for p in sorted(src_dir.iterdir()) if src_dir.is_dir() else []:
             if p.suffix.lower() not in AUDIO_EXT:
                 continue
             try:
@@ -389,10 +400,20 @@ class App:
                 print(f"Skipping {p.name}: {e}")
         self._prepared_sec = None
         self.reprepare()
-        parts = [("loaded", {"n": len(self.sounds)})]
+        parts = [("loaded", {"n": len(self.sounds), "src": self.t(src)})]
         if errors:
             parts.append(("unreadable", {"files": ", ".join(errors)}))
         self.set_status(*parts)
+
+    def open_sounds_folder(self):
+        """The only time the app writes next to itself: when this button is clicked."""
+        if not SOUND_DIR.is_dir():
+            SOUND_DIR.mkdir()
+            for p in DEFAULT_DIR.iterdir():
+                if p.suffix.lower() in AUDIO_EXT:
+                    shutil.copyfile(lp(p), lp(SOUND_DIR / p.name))
+            self.set_status(("folder_made", {}))
+        open_folder(SOUND_DIR)
 
     def reprepare(self):
         """Re-trim/normalize for the current max length."""
@@ -498,6 +519,12 @@ def main():
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     settings = load_settings()
+    if os.name == "nt":
+        try:  # group the taskbar button under SlapWin's own icon
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GlankS21.SlapWin")
+        except Exception:
+            pass
     root = tk.Tk()
     err = load_sounddevice()
     if err:

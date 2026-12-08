@@ -39,7 +39,7 @@ jobs:
         run: pip install -r requirements.txt pyinstaller
 
       - name: Build
-        run: pyinstaller --noconfirm --onefile --windowed --name SlapWin --add-data "sounds:sounds" slap.py
+        run: pyinstaller --noconfirm --onefile --windowed --name SlapWin --icon assets/icon.ico --add-data "sounds:sounds" --add-data "assets/icon.png:assets" slap.py
 
       - name: Self-test (Windows)
         if: runner.os == 'Windows'

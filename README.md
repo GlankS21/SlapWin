@@ -34,7 +34,7 @@ Most laptops have no accelerometer like a MacBook does, so SlapWin listens throu
    - the peak is above the **threshold** (adjustable),
    - it is at least 6× louder than the background noise,
    - it jumps suddenly compared to the previous frame (speech that gets louder gradually won't trigger it).
-4. It plays a random sound from the `sounds/` folder. The harder the slap, the louder the sound.
+4. It plays a random sound (built into the app, or from your own `sounds/` folder). The harder the slap, the louder the sound.
 5. It stops listening while a sound is playing, so the speakers can't trigger it again.
 
 ## Usage
@@ -45,13 +45,11 @@ Most laptops have no accelerometer like a MacBook does, so SlapWin listens throu
 - **Max length**: cuts long clips (3 s by default) so the next slap is picked up sooner.
 - **Slap harder, yell louder**: scales the volume with how hard you hit.
 
-Your settings are saved in `settings.json` when you close the app.
+**SlapWin is a single portable file.** It never creates files or folders next to itself on its own. Settings are saved when you close it: in the registry on Windows (`HKEY_CURRENT_USER\Software\SlapWin`), and in `~/.config/SlapWin/settings.json` on Linux.
 
-**Changing the sounds:** on first run the app creates a `sounds/` folder next to itself with the bundled sounds. Add or remove files there, then click **Reload sounds**.
+**Changing the sounds:** the sounds are built into the app. To use your own, click **Sounds folder**. Only then does the app create a `sounds/` folder next to itself, filled with copies of the built-in sounds. Add or remove files there, then click **Reload sounds**. Delete the folder to go back to the built-in sounds.
 Supported formats are `.mp3`, `.wav`, `.flac` and `.ogg`. Other formats (`.m4a`, `.aac`…) need [ffmpeg](https://ffmpeg.org/) on your PATH.
 The app trims silence and evens out loudness between files automatically.
-
-If the app's folder isn't writable, for example on Linux when it's installed in `/usr/bin`, `sounds/` and `settings.json` go to `~/.config/SlapWin/` instead (`%APPDATA%\SlapWin\` on Windows).
 
 ## Privacy
 
@@ -70,7 +68,7 @@ Build a single-file binary (on the OS you're building for):
 
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --windowed --name SlapWin --add-data "sounds:sounds" slap.py
+pyinstaller --onefile --windowed --name SlapWin --icon assets/icon.ico --add-data "sounds:sounds" --add-data "assets/icon.png:assets" slap.py
 ```
 
 Releases are built automatically by GitHub Actions (`.github/workflows/build.yml`) when a `v*` tag is pushed.

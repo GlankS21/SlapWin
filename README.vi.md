@@ -34,7 +34,7 @@ Phần lớn laptop không có cảm biến gia tốc như MacBook, nên SlapWin
    - đỉnh âm vượt **ngưỡng** (chỉnh được),
    - to hơn ồn nền ≥ 6 lần,
    - tăng đột ngột so với khung trước (tiếng nói to dần không kích hoạt).
-4. Phát ngẫu nhiên một tiếng trong thư mục `sounds/`; đánh càng mạnh kêu càng to.
+4. Phát ngẫu nhiên một tiếng (có sẵn trong app, hoặc trong thư mục `sounds/` của bạn); đánh càng mạnh kêu càng to.
 5. Tạm ngừng nghe trong lúc đang phát để loa không tự kích hoạt lại.
 
 ## Dùng
@@ -45,13 +45,11 @@ Phần lớn laptop không có cảm biến gia tốc như MacBook, nên SlapWin
 - **Dài tối đa**: cắt tiếng dài (mặc định 3 s) để nhanh nghe được cú tiếp theo.
 - **Đánh mạnh thì kêu to hơn**: âm lượng theo lực đánh.
 
-Cài đặt được lưu vào `settings.json` khi đóng app.
+**SlapWin là một file duy nhất, chạy ở đâu cũng được.** App không tự tạo file hay thư mục nào cạnh nó. Cài đặt được lưu khi đóng app: trên Windows nằm trong registry (`HKEY_CURRENT_USER\Software\SlapWin`), trên Linux nằm ở `~/.config/SlapWin/settings.json`.
 
-**Đổi tiếng kêu**: lần đầu chạy, app tạo thư mục `sounds/` cạnh nó với các tiếng có sẵn. Thêm/xoá file trong đó rồi bấm **Tải lại âm thanh**.
+**Đổi tiếng kêu**: âm thanh có sẵn nằm bên trong app. Muốn dùng tiếng của bạn thì bấm **Thư mục âm thanh**. Chỉ khi đó app mới tạo thư mục `sounds/` cạnh nó, kèm bản sao các tiếng có sẵn. Thêm/xoá file trong đó rồi bấm **Tải lại âm thanh**. Xoá thư mục đó để quay về tiếng có sẵn.
 Đọc được `.mp3`, `.wav`, `.flac`, `.ogg`; các định dạng khác (`.m4a`, `.aac`…) cần [ffmpeg](https://ffmpeg.org/) trong PATH.
 App tự cắt khoảng lặng và cân âm lượng giữa các file.
-
-Nếu không ghi được vào thư mục của app (ví dụ trên Linux khi cài vào `/usr/bin`), `sounds/` và `settings.json` sẽ nằm ở `~/.config/SlapWin/` (Windows: `%APPDATA%\SlapWin\`).
 
 ## Quyền riêng tư
 
@@ -70,7 +68,7 @@ Build thành một file chạy (trên đúng hệ điều hành muốn build):
 
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --windowed --name SlapWin --add-data "sounds:sounds" slap.py
+pyinstaller --onefile --windowed --name SlapWin --icon assets/icon.ico --add-data "sounds:sounds" --add-data "assets/icon.png:assets" slap.py
 ```
 
 Bản phát hành được GitHub Actions (`.github/workflows/build.yml`) tự build khi đẩy tag `v*`.
